@@ -40,6 +40,11 @@
 		"matchDatasources": ["docker"],
 		"matchPackageNames": ["ghcr.io/linuxserver/transmission"],
 		"allowedVersions": "!/^20\\d\\d/"
-	}
+	},
+	{
+		"matchDatasources": ["docker"],
+		"matchPackageNames": ["docker.io/cloudflare/cloudflared"],
+		"allowedVersions": "!/^2028-735442ba3f83-arm64$/"
+	}	
   ]
 }
