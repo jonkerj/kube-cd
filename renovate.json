@@ -41,10 +41,11 @@
 		"matchPackageNames": ["ghcr.io/linuxserver/transmission"],
 		"allowedVersions": "!/^20\\d\\d/"
 	},
-	{
-		"matchDatasources": ["docker"],
-		"matchPackageNames": ["docker.io/cloudflare/cloudflared"],
-		"allowedVersions": "!/^2028-735442ba3f83-arm64$/"
-	}	
+    {
+      "description": "cloudflared: only allow regular YYYY.M.N release tags, ignore build-hash tags like 2052-73fc76dfd2d2-arm64",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["cloudflare/cloudflared", "docker.io/cloudflare/cloudflared"],
+      "allowedVersions": "/^\\d{4}\\.\\d{1,2}\\.\\d+$/"
+    }
   ]
 }
