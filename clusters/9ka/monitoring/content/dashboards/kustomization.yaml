@@ -13,6 +13,7 @@ configMapGenerator:
   - energiebalans.json
   - etcd.json
   - iio.json
+  - itho-hru.json
   - nfsd.json
   - nuts.json
   - pdns-recursor.json
