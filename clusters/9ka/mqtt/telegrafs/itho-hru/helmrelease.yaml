@@ -1,0 +1,446 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: itho-hru-telegraf
+spec:
+  interval: 5m
+  chart:
+    spec:
+      chart: telegraf
+      version: 1.8.79
+      sourceRef:
+        kind: HelmRepository
+        name: influxdata
+  values:
+    service:
+      enabled: false          # no listener needed, telegraf only polls + pushes
+
+    # Credentials referenced as ${INFLUX_*} in the TOML
+    env:
+    - name: INFLUXDB_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: itho-hru-telegraf
+          key: token
+
+    nodeSelector:
+      feature.node.kubernetes.io/usb-ff_0403_6001.present: "true"
+      topology.kubernetes.io/region: thuis-svc
+    volumes:
+      - name: ttyusb0
+        hostPath:
+          path: /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0
+          type: CharDevice
+    mountPoints:
+      - name: ttyusb0
+        mountPath: /dev/ttyUSB0
+    securityContext:
+      privileged: true        # simplest way to get access to the serial device
+
+    override_config:
+      toml: |+
+          # Telegraf config for Itho Daalderop HRU 300/375 (Modbus RTU, RS-485)
+          # Source: manual 01-06547-004, section 5.5 (pages 41-44).
+          #
+          # Notes from the manual:
+          #  - Default: Modbus RTU, slave address 72, 19200 baud, 8 data bits, even parity, 1 stop bit
+          #  - All registers are holding registers, read with function code 3
+          #  - Wire address = documented register - 40001 (e.g. 43001 -> 3000)
+          #  - Max cable length 100 m, shielded twisted pair
+
+          [agent]
+            interval = "30s"
+            round_interval = true
+            flush_interval = "30s"
+            omit_hostname = false
+
+          [[outputs.influxdb_v2]]
+            urls = ["http://influxdb2.influxdb"]
+            token = "${INFLUX_TOKEN}"
+            organization = influxdata
+            bucket = itho-hru
+
+          [[inputs.modbus]]
+            name = "itho_hru"
+            slave_id = 72
+            timeout = "3s"
+            # --- USB/serial RS-485 adapter ---
+            controller = "file:///dev/ttyUSB0"
+            baud_rate = 19200
+            data_bits = 8
+            parity = "E"
+            stop_bits = 1
+            transmission_mode = "RTU"
+            configuration_type = "request"
+            # Split requests at gaps so unmapped registers are never read
+            optimization = "shrink"
+            [inputs.modbus.workarounds]
+              pause_after_connect = "1s"
+              pause_between_requests = "50ms"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_status"
+              [[inputs.modbus.request.fields]]
+                name = "ventilation_level"
+                address = 2000   # register 42001
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "ventilation_level_override_enabled"
+                address = 2001   # register 42002
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "max_supply_pct_auto"
+                address = 3000   # register 43001
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "max_exhaust_pct_auto"
+                address = 3001   # register 43002
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "max_rh_pct"
+                address = 3010   # register 43011
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "max_co2_ppm"
+                address = 3011   # register 43012
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "supply_fan_rpm"
+                address = 3020   # register 43021
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "exhaust_fan_rpm"
+                address = 3021   # register 43022
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "supply_fan_power_w"
+                address = 3022   # register 43023
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "exhaust_fan_power_w"
+                address = 3023   # register 43024
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "zone_valves_connected_bitmask"
+                address = 3024   # register 43025
+                data_type = "UINT16"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_airstream"
+              [inputs.modbus.request.tags]
+                stream = "outdoor_in"
+              [[inputs.modbus.request.fields]]
+                name = "volume_flow_m3h"
+                address = 3030   # register 43031
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "mass_flow_kgh"
+                address = 3031   # register 43032
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "temperature_c"
+                address = 3032   # register 43033
+                data_type = "INT16"
+                scale = 0.1
+                output_type = "FLOAT64"
+              [[inputs.modbus.request.fields]]
+                name = "rh_pct"
+                address = 3033   # register 43034
+                data_type = "UINT16"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_airstream"
+              [inputs.modbus.request.tags]
+                stream = "mixed"
+              [[inputs.modbus.request.fields]]
+                name = "volume_flow_m3h"
+                address = 3050   # register 43051
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "mass_flow_kgh"
+                address = 3051   # register 43052
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "temperature_c"
+                address = 3052   # register 43053
+                data_type = "INT16"
+                scale = 0.1
+                output_type = "FLOAT64"
+              [[inputs.modbus.request.fields]]
+                name = "rh_pct"
+                address = 3053   # register 43054
+                data_type = "UINT16"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_airstream"
+              [inputs.modbus.request.tags]
+                stream = "supply_to_building"
+              [[inputs.modbus.request.fields]]
+                name = "volume_flow_m3h"
+                address = 3060   # register 43061
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "mass_flow_kgh"
+                address = 3061   # register 43062
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "temperature_c"
+                address = 3062   # register 43063
+                data_type = "INT16"
+                scale = 0.1
+                output_type = "FLOAT64"
+              [[inputs.modbus.request.fields]]
+                name = "rh_pct"
+                address = 3063   # register 43064
+                data_type = "UINT16"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_airstream"
+              [inputs.modbus.request.tags]
+                stream = "extract_from_building"
+              [[inputs.modbus.request.fields]]
+                name = "volume_flow_m3h"
+                address = 3070   # register 43071
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "mass_flow_kgh"
+                address = 3071   # register 43072
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "temperature_c"
+                address = 3072   # register 43073
+                data_type = "INT16"
+                scale = 0.1
+                output_type = "FLOAT64"
+              [[inputs.modbus.request.fields]]
+                name = "rh_pct"
+                address = 3073   # register 43074
+                data_type = "UINT16"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_airstream"
+              [inputs.modbus.request.tags]
+                stream = "exhaust_to_outdoor"
+              [[inputs.modbus.request.fields]]
+                name = "volume_flow_m3h"
+                address = 3080   # register 43081
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "mass_flow_kgh"
+                address = 3081   # register 43082
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "temperature_c"
+                address = 3082   # register 43083
+                data_type = "INT16"
+                scale = 0.1
+                output_type = "FLOAT64"
+              [[inputs.modbus.request.fields]]
+                name = "rh_pct"
+                address = 3083   # register 43084
+                data_type = "UINT16"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_airstream"
+              [inputs.modbus.request.tags]
+                stream = "frost_valve"
+              [[inputs.modbus.request.fields]]
+                name = "volume_flow_m3h"
+                address = 3040   # register 43041
+                data_type = "UINT16"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_zone_demand"
+              [[inputs.modbus.request.fields]]
+                name = "unbalanced_flow_zone1_m3h"
+                address = 3200   # register 43201
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "unbalanced_flow_zone2_m3h"
+                address = 3201   # register 43202
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "unbalanced_flow_zone3_m3h"
+                address = 3202   # register 43203
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "unbalanced_flow_zone4_m3h"
+                address = 3203   # register 43204
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "unbalanced_flow_zone5_m3h"
+                address = 3204   # register 43205
+                data_type = "UINT16"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_counters"
+              [[inputs.modbus.request.fields]]
+                name = "lifetime_hours"
+                address = 4000   # register 44001
+                data_type = "UINT32"
+                byte_order = "ABCD"
+              [[inputs.modbus.request.fields]]
+                name = "mixed_volume_m3"
+                address = 4002   # register 44003
+                data_type = "UINT32"
+                byte_order = "ABCD"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_info"
+              [[inputs.modbus.request.fields]]
+                name = "manufacturer_group"
+                address = 10   # register 40011
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "manufacturer_sub_id"
+                address = 11   # register 40012
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "product_id"
+                address = 12   # register 40013
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "software_version"
+                address = 13   # register 40014
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "software_revision"
+                address = 14   # register 40015
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "list_version"
+                address = 15   # register 40016
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "oem_code"
+                address = 16   # register 40017
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "serial_number"
+                address = 100   # register 40101
+                data_type = "UINT64"
+                byte_order = "ABCDEFGH"
+
+            [[inputs.modbus.request]]
+              slave_id = 72
+              byte_order = "AB"
+              register = "holding"
+              measurement = "hru_errors"
+              [[inputs.modbus.request.fields]]
+                name = "error_number"
+                address = 199   # register 40200
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_1_count"
+                address = 200   # register 40201
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_2_count"
+                address = 201   # register 40202
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_3_count"
+                address = 202   # register 40203
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_4_count"
+                address = 203   # register 40204
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_11_count"
+                address = 210   # register 40211
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_12_count"
+                address = 211   # register 40212
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_13_count"
+                address = 212   # register 40213
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_14_count"
+                address = 213   # register 40214
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_15_count"
+                address = 214   # register 40215
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_16_count"
+                address = 215   # register 40216
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_17_count"
+                address = 216   # register 40217
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_18_count"
+                address = 217   # register 40218
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_19_count"
+                address = 218   # register 40219
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_20_count"
+                address = 219   # register 40220
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_21_count"
+                address = 220   # register 40221
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_22_count"
+                address = 221   # register 40222
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_23_count"
+                address = 222   # register 40223
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_31_count"
+                address = 230   # register 40231
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_32_count"
+                address = 231   # register 40232
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_33_count"
+                address = 232   # register 40233
+                data_type = "UINT16"
+              [[inputs.modbus.request.fields]]
+                name = "error_34_count"
+                address = 233   # register 40234
+                data_type = "UINT16"
