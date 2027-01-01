@@ -1,0 +1,330 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: itho-hru-telegraf
+spec:
+  interval: 5m
+  chart:
+    spec:
+      chart: telegraf
+      version: 1.8.79
+      sourceRef:
+        kind: HelmRepository
+        name: influxdata
+  values:
+    tplVersion: 2
+    service:
+      enabled: false          # no listener needed, telegraf only polls + pushes
+
+    # Credentials referenced as ${INFLUX_*} in the TOML
+    env:
+    - name: INFLUXDB_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: itho-hru-telegraf
+          key: token
+
+    nodeSelector:
+      feature.node.kubernetes.io/usb-ff_0403_6001.present: "true"
+      topology.kubernetes.io/region: thuis-svc
+    volumes:
+      - name: ttyusb0
+        hostPath:
+          path: /dev/ttyRS485
+          type: CharDevice
+    mountPoints:
+      - name: ttyusb0
+        mountPath: /dev/ttyUSB0
+    containerSecurityContext:
+      privileged: true        # simplest way to get access to the serial device
+
+    config:
+      processors: []     # drop the chart's demo 'enum' processor
+      agent:
+        interval: 60s
+        round_interval: true
+        flush_interval: 60s
+        omit_hostname: true
+      outputs:
+      - influxdb_v2:
+          bucket: itho-hru
+          organization: influxdata
+          token: '${INFLUXDB_TOKEN}'
+          urls:
+          - http://influxdb2.influxdb
+      inputs:
+      - modbus:
+          name: itho_hru
+          slave_id: 72
+          timeout: 3s
+          controller: file:///dev/ttyUSB0
+          baud_rate: 19200
+          data_bits: 8
+          parity: E
+          stop_bits: 1
+          transmission_mode: RTU
+          configuration_type: request
+          workarounds:
+            pause_after_connect: 1s
+            pause_between_requests: 50ms
+          request:
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_status
+            fields:
+            - name: ventilation_level_override_enabled
+              address: 2001
+              type: UINT16
+            - name: max_rh_pct
+              address: 3010
+              type: UINT16
+            - name: max_co2_ppm
+              address: 3011
+              type: UINT16
+            - name: supply_fan_rpm
+              address: 3020
+              type: UINT16
+            - name: exhaust_fan_rpm
+              address: 3021
+              type: UINT16
+            - name: supply_fan_power_w
+              address: 3022
+              type: UINT16
+            - name: exhaust_fan_power_w
+              address: 3023
+              type: UINT16
+            - name: zone_valves_connected_bitmask
+              address: 3024
+              type: UINT16
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_airstream
+            tags:
+              stream: outdoor_in
+            fields:
+            - name: volume_flow_m3h
+              address: 3030
+              type: UINT16
+            - name: mass_flow_kgh
+              address: 3031
+              type: UINT16
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_airstream
+            tags:
+              stream: mixed
+            fields:
+            - name: volume_flow_m3h
+              address: 3050
+              type: UINT16
+            - name: mass_flow_kgh
+              address: 3051
+              type: UINT16
+            - name: temperature_c
+              address: 3052
+              type: INT16
+              scale: 0.1
+            - name: rh_pct
+              address: 3053
+              type: UINT16
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_airstream
+            tags:
+              stream: supply_to_building
+            fields:
+            - name: volume_flow_m3h
+              address: 3060
+              type: UINT16
+            - name: mass_flow_kgh
+              address: 3061
+              type: UINT16
+            - name: temperature_c
+              address: 3062
+              type: INT16
+              scale: 0.1
+            - name: rh_pct
+              address: 3063
+              type: UINT16
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_airstream
+            tags:
+              stream: extract_from_building
+            fields:
+            - name: volume_flow_m3h
+              address: 3070
+              type: UINT16
+            - name: mass_flow_kgh
+              address: 3071
+              type: UINT16
+            - name: temperature_c
+              address: 3072
+              type: INT16
+              scale: 0.1
+            - name: rh_pct
+              address: 3073
+              type: UINT16
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_airstream
+            tags:
+              stream: exhaust_to_outdoor
+            fields:
+            - name: volume_flow_m3h
+              address: 3080
+              type: UINT16
+            - name: mass_flow_kgh
+              address: 3081
+              type: UINT16
+            - name: temperature_c
+              address: 3082
+              type: INT16
+              scale: 0.1
+            - name: rh_pct
+              address: 3083
+              type: UINT16
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_airstream
+            tags:
+              stream: frost_valve
+            fields:
+            - name: volume_flow_m3h
+              address: 3040
+              type: UINT16
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_zone_demand
+            fields:
+            - name: unbalanced_flow_zone1_m3h
+              address: 3200
+              type: UINT16
+            - name: unbalanced_flow_zone2_m3h
+              address: 3201
+              type: UINT16
+            - name: unbalanced_flow_zone3_m3h
+              address: 3202
+              type: UINT16
+            - name: unbalanced_flow_zone4_m3h
+              address: 3203
+              type: UINT16
+            - name: unbalanced_flow_zone5_m3h
+              address: 3204
+              type: UINT16
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_counters
+            fields:
+            - name: lifetime_hours
+              address: 4000
+              type: UINT32
+            - name: mixed_volume_m3
+              address: 4002
+              type: UINT32
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_info
+            fields:
+            - name: manufacturer_group
+              address: 10
+              type: UINT16
+            - name: manufacturer_sub_id
+              address: 11
+              type: UINT16
+            - name: product_id
+              address: 12
+              type: UINT16
+            - name: software_version
+              address: 13
+              type: UINT16
+            - name: software_revision
+              address: 14
+              type: UINT16
+            - name: list_version
+              address: 15
+              type: UINT16
+            - name: oem_code
+              address: 16
+              type: UINT16
+          - slave_id: 72
+            byte_order: ABCD
+            register: holding
+            measurement: hru_errors
+            fields:
+            - name: error_number
+              address: 199
+              type: UINT16
+            - name: error_1_count
+              address: 200
+              type: UINT16
+            - name: error_2_count
+              address: 201
+              type: UINT16
+            - name: error_3_count
+              address: 202
+              type: UINT16
+            - name: error_4_count
+              address: 203
+              type: UINT16
+            - name: error_11_count
+              address: 210
+              type: UINT16
+            - name: error_12_count
+              address: 211
+              type: UINT16
+            - name: error_13_count
+              address: 212
+              type: UINT16
+            - name: error_14_count
+              address: 213
+              type: UINT16
+            - name: error_15_count
+              address: 214
+              type: UINT16
+            - name: error_16_count
+              address: 215
+              type: UINT16
+            - name: error_17_count
+              address: 216
+              type: UINT16
+            - name: error_18_count
+              address: 217
+              type: UINT16
+            - name: error_19_count
+              address: 218
+              type: UINT16
+            - name: error_20_count
+              address: 219
+              type: UINT16
+            - name: error_21_count
+              address: 220
+              type: UINT16
+            - name: error_22_count
+              address: 221
+              type: UINT16
+            - name: error_23_count
+              address: 222
+              type: UINT16
+            - name: error_31_count
+              address: 230
+              type: UINT16
+            - name: error_32_count
+              address: 231
+              type: UINT16
+            - name: error_33_count
+              address: 232
+              type: UINT16
+            - name: error_34_count
+              address: 233
+              type: UINT16
